@@ -21,16 +21,18 @@ The original `dir` is a NocoBase (Node.js) + PostgreSQL plugin-based platform wi
 - No Node.js / NocoBase runtime dependency
 - Easy self-hosting
 
-## Current Status (v0.2)
+## Current Status (v0.4)
 
-- **SQLite persistence** (`src/storage.zig`) — entities and facts stored in `zigdir.db`
-- In-memory model types retained for API responses
-- Simple HTTP server (`std.net`) with JSON API:
-  - `GET /entities`
-  - `GET /entity/<slug>`
-  - `GET /search?q=<query>`
+- **SQLite persistence** with full schema (entities, facts, sources, citations, relations, revisions, tags, users, reputation events)
+- **HTML UI** at `/` — list entities, view details (facts + relations), create new entities via form
+- **JSON API** under `/api/`:
+  - `GET /api/entities`
+  - `GET /api/entity/<slug>`
+  - `GET /api/entity/<slug>/facts`
+  - `GET /api/entity/<slug>/relations`
+  - `GET /api/search?q=<query>`
+  - `POST /api/entities` (form-urlencoded or simple body)
 - CLI: `serve`, `list`, `search`, `seed`
-- Schema auto-created on first run
 
 ## Build & Run
 
@@ -39,19 +41,22 @@ Requires Zig 0.13+ and system `libsqlite3` (e.g. `apt install libsqlite3-dev` or
 ```sh
 zig build run -- seed
 zig build run -- serve 8080
-# then curl http://127.0.0.1:8080/entities
-curl http://127.0.0.1:8080/search?q=zig
+# Open http://127.0.0.1:8080/ in a browser
+# Or: curl http://127.0.0.1:8080/api/entities
 ```
 
-Database file: `zigdir.db` (override by passing path as last argument where supported).
+Database file: `zigdir.db`.
 
 ## Roadmap for full parity
 
+See [ROADMAP.md](./ROADMAP.md).
+
 - [x] Persistent storage (SQLite)
-- [ ] Facts, Sources, Citations, Relations fully wired
+- [x] Basic HTML UI + write endpoint
+- [ ] Facts, Sources, Citations, Relations fully wired with writes
 - [ ] Revisions + governance modes
 - [ ] Reputation formula
-- [ ] Static or server-rendered UI
+- [ ] Improved UI (search, pagination, forms for facts/relations)
 - [ ] Import from original NocoBase schema / Wikipedia dumps
 - [ ] Mining event ingestion hooks
 
@@ -61,4 +66,4 @@ See https://github.com/5mil/dir for the NocoBase version, design docs, and full 
 
 ---
 
-*Built as a complete ground-up rewrite in Zig. Core concepts preserved, runtime replaced. SQLite persistence added.*
+*Built as a complete ground-up rewrite in Zig. Core concepts preserved, runtime replaced. SQLite + HTML UI + basic writes added.*
