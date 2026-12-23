@@ -9,11 +9,18 @@
 - **Revision**: Snapshot + diff for governance and history.
 - **Tag / Facet**: Classification for navigation and search.
 
+## Persistence (v0.2)
+
+- **SQLite** via system `libsqlite3` (`src/storage.zig`).
+- Tables: `entities`, `facts` (auto-created).
+- Indexes on slug and title.
+- File-based (`zigdir.db` by default).
+- Queries are performed against the database; results are materialized into the in-memory model structs for the API/CLI.
+
 ## Runtime
 
 - Single Zig binary.
-- In-memory store (v0.1) → pluggable backend (SQLite planned).
-- Minimal HTTP server using Zig std library (no external deps).
+- Minimal HTTP server using Zig std library (no external deps beyond SQLite).
 - JSON API first; UI can be static HTML or future server-rendered.
 
 ## Differences from original
@@ -22,9 +29,9 @@
 |-----------------|-------------------------|-------------------------|
 | Language        | TypeScript / Node.js    | Zig                     |
 | Platform        | NocoBase plugins        | Standalone binary       |
-| Database        | PostgreSQL              | In-memory → SQLite      |
+| Database        | PostgreSQL              | SQLite                  |
 | UI              | React blocks            | API + optional static   |
-| Deployment      | Docker + NocoBase       | Single binary           |
+| Deployment      | Docker + NocoBase       | Single binary + .db     |
 | Mining          | Shell + Python scripts  | Event hooks (planned)   |
 
 The goal is a self-sufficient, high-performance knowledge directory that retains the entity-centric, governed, provenance-rich design of the original while eliminating the heavy runtime.
