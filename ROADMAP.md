@@ -1,21 +1,21 @@
 # zigdir Roadmap
 
-Current state (v0.2): Entity model + SQLite tables for entities/facts, basic HTTP API (`/entities`, `/entity/<slug>`, `/search`), CLI (`serve`, `list`, `search`, `seed`).
+Current state (v0.3): Full schema + basic CRUD for entities/facts/relations, HTTP API now includes `/entity/<slug>/facts` and `/entity/<slug>/relations`. Seed populates sample data.
 
 Goal: Self-sufficient entity-centric knowledge graph with persistence, governance, search, provenance, and a usable interface.
 
 ## Phase 1 — Complete core data model & storage
 - [x] Extend schema for remaining tables: `sources`, `citations`, `relations`, `revisions`, `tags`, `entity_tags`, `users` (minimal), `reputation_events`.
-- [ ] Implement full CRUD in `storage.zig` for Facts, Sources, Citations, Relations. (insert methods added; read/update/delete pending)
+- [x] Implement basic CRUD in `storage.zig` for Facts, Sources, Relations (insert + load; update/delete for entities).
 - [ ] Add migration system (version table + ordered SQL migrations).
 - [ ] Switch from “load all into memory” to query-on-demand for large datasets; keep lightweight cache if needed.
 - [ ] Add transactions, prepared statements, and proper error handling around SQLite.
 
 ## Phase 2 — API completeness
-- [ ] Expand HTTP server:
-  - `POST /entities`, `PUT /entities/:slug`, `DELETE /entities/:slug`
-  - Fact / Source / Citation / Relation endpoints
-  - `GET /entity/:slug/facts`, `/relations`, `/revisions`
+- [x] Basic expanded HTTP server:
+  - GET /entities, /entity/<slug>, /entity/<slug>/facts, /entity/<slug>/relations, /search
+- [ ] POST /entities, PUT /entities/:slug, DELETE /entities/:slug
+- [ ] Fact / Source / Citation / Relation write endpoints
 - [ ] Add JSON request parsing for writes.
 - [ ] Implement pagination, sorting, and basic filtering on list endpoints.
 - [ ] Add request logging and simple rate limiting.
@@ -62,7 +62,7 @@ Goal: Self-sufficient entity-centric knowledge graph with persistence, governanc
 - [ ] CI: Zig build + test on push.
 
 ## Suggested order
-1. Finish Phase 1–2 (usable persistent API).
+1. Finish Phase 1–2 (usable persistent API with writes).
 2. Phase 3 + 4 (search + governance).
 3. Phase 6 (UI) can start once the read API is stable.
 4. Phase 5, 7, 8 are additive.
