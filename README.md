@@ -21,17 +21,22 @@ The original `dir` is a NocoBase (Node.js) + PostgreSQL plugin-based platform wi
 - No Node.js / NocoBase runtime dependency
 - Easy self-hosting
 
-## Current Status (v0.4)
+## Current Status (v0.5)
 
 - **SQLite persistence** with full schema (entities, facts, sources, citations, relations, revisions, tags, users, reputation events)
-- **HTML UI** at `/` — list entities, view details (facts + relations), create new entities via form
+- **HTML UI** at `/`:
+  - Entity list + search box
+  - Create entity form
+  - Entity detail pages at `/entity/<slug>` with facts, relations, and inline create forms for both
 - **JSON API** under `/api/`:
   - `GET /api/entities`
   - `GET /api/entity/<slug>`
   - `GET /api/entity/<slug>/facts`
   - `GET /api/entity/<slug>/relations`
   - `GET /api/search?q=<query>`
-  - `POST /api/entities` (form-urlencoded or simple body)
+  - `POST /api/entities` (create entity)
+  - `POST /api/entity/<slug>/facts` (add fact)
+  - `POST /api/entity/<slug>/relations` (add relation by target slug)
 - CLI: `serve`, `list`, `search`, `seed`
 
 ## Build & Run
@@ -42,7 +47,6 @@ Requires Zig 0.13+ and system `libsqlite3` (e.g. `apt install libsqlite3-dev` or
 zig build run -- seed
 zig build run -- serve 8080
 # Open http://127.0.0.1:8080/ in a browser
-# Or: curl http://127.0.0.1:8080/api/entities
 ```
 
 Database file: `zigdir.db`.
@@ -51,19 +55,10 @@ Database file: `zigdir.db`.
 
 See [ROADMAP.md](./ROADMAP.md).
 
-- [x] Persistent storage (SQLite)
-- [x] Basic HTML UI + write endpoint
-- [ ] Facts, Sources, Citations, Relations fully wired with writes
-- [ ] Revisions + governance modes
-- [ ] Reputation formula
-- [ ] Improved UI (search, pagination, forms for facts/relations)
-- [ ] Import from original NocoBase schema / Wikipedia dumps
-- [ ] Mining event ingestion hooks
-
 ## Original Project
 
 See https://github.com/5mil/dir for the NocoBase version, design docs, and full vision.
 
 ---
 
-*Built as a complete ground-up rewrite in Zig. Core concepts preserved, runtime replaced. SQLite + HTML UI + basic writes added.*
+*Built as a complete ground-up rewrite in Zig. Core concepts preserved, runtime replaced.*
