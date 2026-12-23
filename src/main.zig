@@ -7,11 +7,11 @@ const usage =
     \\
     \\Usage:
     \\  zigdir serve [port] [dbpath]   Start HTTP API server (default 8080, zigdir.db)
-    \\  zigdir seed [dbpath]           Seed sample entities into the database
+    \\  zigdir seed [dbpath]           Seed sample entities, facts, and relations
     \\  zigdir list [dbpath]           List all entities
     \\  zigdir search <query> [dbpath] Search entities by title/summary
     \\
-    \\Requires libsqlite3 (install via system package manager).
+    \\Requires libsqlite3.
     \\Data is stored in zigdir.db by default.
     \\
 ;
@@ -69,10 +69,18 @@ pub fn main() !void {
             std.debug.print("{s}: {s}\n", .{ e.slug, e.title });
         }
     } else if (std.mem.eql(u8, cmd, "seed")) {
-        _ = try store.insertEntity("wikipedia", "Wikipedia", "Free encyclopedia collaboratively edited");
-        _ = try store.insertEntity("zig", "Zig Programming Language", "A general-purpose programming language designed for robustness, optimality, and clarity");
-        _ = try store.insertEntity("knowledge-graph", "Knowledge Graph", "A knowledge base that uses a graph-structured data model");
-        std.debug.print("Seeded sample entities into {s}\n", .{db_path});
+        const wiki_id = try store.insertEntity("wikipedia", "Wikipedia", "Free encyclopedia collaboratively edited");
+        const zig_id = try store.insertEntity("zig", "Zig Programming Language", "A general-purpose programming language designed for robustness, optimality, and clarity");
+        const kg_id = try store.insertEntity("knowledge-graph", "Knowledge Graph", "A knowledge base that uses a graph-structured data model");
+
+        _ = try store.insertFact(wiki_id, "Wikipedia is a free online encyclopedia", "statement");
+        _ = try store.insertFact(zig_id, "Zig is a systems programming language", "statement");
+        _ = try store.insertFact(kg_id, "Knowledge graphs represent entities and their relationships", "statement");
+
+        _ = try store.insertRelation(wiki_id, kg_id, "is-a");
+        _ = try store.insertRelation(zig_id, kg_id, "can-model");
+
+        std.debug.print("Seeded sample entities, facts, and relations into {s}\n", .{db_path});
     } else {
         std.debug.print("Unknown command: {s}\n{s}", .{ cmd, usage });
     }
@@ -84,7 +92,7 @@ fn serve(store: *storage.Storage, port: u16, allocator: std.mem.Allocator) !void
     defer server.deinit();
 
     std.debug.print("zigdir serving on http://127.0.0.1:{d} (DB: zigdir.db)\n", .{port});
-    std.debug.print("Endpoints:\n  GET /entities\n  GET /entity/<slug>\n  GET /search?q=<query>\n");
+    std.debug.print("Endpoints:\n  GET /entities\n  GET /entity/<slug>\n  GET /entity/<slug>/facts\n  GET /entity/<slug>/relations\n  GET /search?q=<query>\n");
 
     while (true) {
         const conn = try server.accept();
@@ -126,6 +134,64 @@ fn serve(store: *storage.Storage, port: u16, allocator: std.mem.Allocator) !void
                 , .{ e.id, e.slug, e.title, e.summary orelse "" });
             }
             try response.appendSlice("]");
+        } else if (std.mem.startsWith(u8, path, "/entity/") and std.mem.endsWith(u8, path, "/facts")) {
+            const slug_end = path.len - "/facts".len;
+            const slug = path["/entity/".len..slug_end];
+            if (try store.findBySlug(allocator, slug)) |e| {
+                defer {
+                    allocator.free(e.slug);
+                    allocator.free(e.title);
+                    if (e.summary) |s| allocator.free(s);
+                    if (e.body) |b| allocator.free(b);
+                }
+                const facts = try store.loadFactsForEntity(allocator, @intCast(e.id));
+                defer {
+                    for (facts) |f| {
+                        allocator.free(f.claim);
+                        allocator.free(f.fact_type);
+                        allocator.free(f.status);
+                    }
+                    allocator.free(facts);
+                }
+                try response.appendSlice("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n[");
+                for (facts, 0..) |f, i| {
+                    if (i > 0) try response.appendSlice(",");
+                    try std.fmt.format(response.writer(),
+                        \\{{"id":{d},"claim":"{s}","fact_type":"{s}","confidence":{d:.2}}} 
+                    , .{ f.id, f.claim, f.fact_type, f.confidence });
+                }
+                try response.appendSlice("]");
+            } else {
+                try response.appendSlice("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+            }
+        } else if (std.mem.startsWith(u8, path, "/entity/") and std.mem.endsWith(u8, path, "/relations")) {
+            const slug_end = path.len - "/relations".len;
+            const slug = path["/entity/".len..slug_end];
+            if (try store.findBySlug(allocator, slug)) |e| {
+                defer {
+                    allocator.free(e.slug);
+                    allocator.free(e.title);
+                    if (e.summary) |s| allocator.free(s);
+                    if (e.body) |b| allocator.free(b);
+                }
+                const rels = try store.loadRelationsForEntity(allocator, @intCast(e.id));
+                defer {
+                    for (rels) |r| {
+                        allocator.free(r.relation_type);
+                    }
+                    allocator.free(rels);
+                }
+                try response.appendSlice("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n[");
+                for (rels, 0..) |r, i| {
+                    if (i > 0) try response.appendSlice(",");
+                    try std.fmt.format(response.writer(),
+                        \\{{"id":{d},"source":{d},"target":{d},"type":"{s}"}} 
+                    , .{ r.id, r.source_entity_id, r.target_entity_id, r.relation_type });
+                }
+                try response.appendSlice("]");
+            } else {
+                try response.appendSlice("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+            }
         } else if (std.mem.startsWith(u8, path, "/entity/")) {
             const slug = path["/entity/".len..];
             if (try store.findBySlug(allocator, slug)) |e| {
