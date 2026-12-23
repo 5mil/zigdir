@@ -19,6 +19,10 @@ pub const Storage = struct {
             return error.OpenFailed;
         }
 
+        // Enable foreign keys
+        try self.exec("PRAGMA foreign_keys = ON;");
+
+        // Entities
         try self.exec(
             \\CREATE TABLE IF NOT EXISTS entities (
             \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -30,10 +34,12 @@ pub const Storage = struct {
             \\  status TEXT DEFAULT 'draft',
             \\  credibility_score REAL DEFAULT 0.5,
             \\  view_count INTEGER DEFAULT 0,
-            \\  created_at INTEGER NOT NULL
+            \\  created_at INTEGER NOT NULL,
+            \\  created_by INTEGER
             \\);
         );
 
+        // Facts
         try self.exec(
             \\CREATE TABLE IF NOT EXISTS facts (
             \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -46,8 +52,119 @@ pub const Storage = struct {
             \\);
         );
 
+        // Sources
+        try self.exec(
+            \\CREATE TABLE IF NOT EXISTS sources (
+            \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
+            \\  title TEXT NOT NULL,
+            \\  source_type TEXT DEFAULT 'web',
+            \\  url TEXT,
+            \\  doi TEXT,
+            \\  isbn TEXT,
+            \\  credibility_tier TEXT,
+            \\  credibility_score REAL DEFAULT 0.5,
+            \\  archived_url TEXT
+            \\);
+        );
+
+        // Citations
+        try self.exec(
+            \\CREATE TABLE IF NOT EXISTS citations (
+            \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
+            \\  fact_id INTEGER NOT NULL,
+            \\  source_id INTEGER NOT NULL,
+            \\  quote TEXT,
+            \\  page_number TEXT,
+            \\  access_date INTEGER,
+            \\  relevance_score REAL DEFAULT 0.5,
+            \\  FOREIGN KEY(fact_id) REFERENCES facts(id) ON DELETE CASCADE,
+            \\  FOREIGN KEY(source_id) REFERENCES sources(id)
+            \\);
+        );
+
+        // Relations
+        try self.exec(
+            \\CREATE TABLE IF NOT EXISTS relations (
+            \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
+            \\  source_entity_id INTEGER NOT NULL,
+            \\  target_entity_id INTEGER NOT NULL,
+            \\  relation_type TEXT NOT NULL,
+            \\  weight REAL DEFAULT 1.0,
+            \\  bidirectional INTEGER DEFAULT 0,
+            \\  FOREIGN KEY(source_entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+            \\  FOREIGN KEY(target_entity_id) REFERENCES entities(id) ON DELETE CASCADE
+            \\);
+        );
+
+        // Revisions
+        try self.exec(
+            \\CREATE TABLE IF NOT EXISTS revisions (
+            \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
+            \\  entity_id INTEGER NOT NULL,
+            \\  revision_number INTEGER NOT NULL,
+            \\  snapshot TEXT,
+            \\  diff TEXT,
+            \\  edit_summary TEXT,
+            \\  governance_mode TEXT DEFAULT 'solo',
+            \\  approved_by INTEGER,
+            \\  created_at INTEGER NOT NULL,
+            \\  FOREIGN KEY(entity_id) REFERENCES entities(id) ON DELETE CASCADE
+            \\);
+        );
+
+        // Tags
+        try self.exec(
+            \\CREATE TABLE IF NOT EXISTS tags (
+            \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
+            \\  name TEXT UNIQUE NOT NULL,
+            \\  slug TEXT UNIQUE,
+            \\  facet TEXT,
+            \\  parent_tag_id INTEGER,
+            \\  entity_count INTEGER DEFAULT 0,
+            \\  FOREIGN KEY(parent_tag_id) REFERENCES tags(id)
+            \\);
+        );
+
+        // Entity-Tags junction
+        try self.exec(
+            \\CREATE TABLE IF NOT EXISTS entity_tags (
+            \\  entity_id INTEGER NOT NULL,
+            \\  tag_id INTEGER NOT NULL,
+            \\  PRIMARY KEY(entity_id, tag_id),
+            \\  FOREIGN KEY(entity_id) REFERENCES entities(id) ON DELETE CASCADE,
+            \\  FOREIGN KEY(tag_id) REFERENCES tags(id) ON DELETE CASCADE
+            \\);
+        );
+
+        // Minimal users
+        try self.exec(
+            \\CREATE TABLE IF NOT EXISTS users (
+            \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
+            \\  username TEXT UNIQUE NOT NULL,
+            \\  reputation REAL DEFAULT 50.0
+            \\);
+        );
+
+        // Reputation events
+        try self.exec(
+            \\CREATE TABLE IF NOT EXISTS reputation_events (
+            \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
+            \\  user_id INTEGER,
+            \\  entity_id INTEGER,
+            \\  event_type TEXT NOT NULL,
+            \\  delta REAL NOT NULL,
+            \\  created_at INTEGER NOT NULL,
+            \\  FOREIGN KEY(user_id) REFERENCES users(id),
+            \\  FOREIGN KEY(entity_id) REFERENCES entities(id)
+            \\);
+        );
+
+        // Indexes
         try self.exec("CREATE INDEX IF NOT EXISTS idx_entities_slug ON entities(slug);");
         try self.exec("CREATE INDEX IF NOT EXISTS idx_entities_title ON entities(title);");
+        try self.exec("CREATE INDEX IF NOT EXISTS idx_facts_entity ON facts(entity_id);");
+        try self.exec("CREATE INDEX IF NOT EXISTS idx_relations_source ON relations(source_entity_id);");
+        try self.exec("CREATE INDEX IF NOT EXISTS idx_relations_target ON relations(target_entity_id);");
 
         return self;
     }
@@ -93,6 +210,52 @@ pub const Storage = struct {
         return c.sqlite3_last_insert_rowid(self.db);
     }
 
+    pub fn insertFact(self: *Storage, entity_id: i64, claim: []const u8, fact_type: []const u8) !i64 {
+        const sql = "INSERT INTO facts (entity_id, claim, fact_type) VALUES (?, ?, ?);";
+        var stmt: ?*c.sqlite3_stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
+        defer _ = c.sqlite3_finalize(stmt);
+
+        _ = c.sqlite3_bind_int64(stmt, 1, entity_id);
+        _ = c.sqlite3_bind_text(stmt, 2, claim.ptr, @intCast(claim.len), null);
+        _ = c.sqlite3_bind_text(stmt, 3, fact_type.ptr, @intCast(fact_type.len), null);
+
+        if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.InsertFailed;
+        return c.sqlite3_last_insert_rowid(self.db);
+    }
+
+    pub fn insertSource(self: *Storage, title: []const u8, url: ?[]const u8) !i64 {
+        const sql = "INSERT INTO sources (title, url) VALUES (?, ?);";
+        var stmt: ?*c.sqlite3_stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
+        defer _ = c.sqlite3_finalize(stmt);
+
+        _ = c.sqlite3_bind_text(stmt, 1, title.ptr, @intCast(title.len), null);
+        if (url) |u| {
+            _ = c.sqlite3_bind_text(stmt, 2, u.ptr, @intCast(u.len), null);
+        } else {
+            _ = c.sqlite3_bind_null(stmt, 2);
+        }
+
+        if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.InsertFailed;
+        return c.sqlite3_last_insert_rowid(self.db);
+    }
+
+    pub fn insertRelation(self: *Storage, source_id: i64, target_id: i64, relation_type: []const u8) !i64 {
+        const sql = "INSERT INTO relations (source_entity_id, target_entity_id, relation_type) VALUES (?, ?, ?);";
+        var stmt: ?*c.sqlite3_stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
+        defer _ = c.sqlite3_finalize(stmt);
+
+        _ = c.sqlite3_bind_int64(stmt, 1, source_id);
+        _ = c.sqlite3_bind_int64(stmt, 2, target_id);
+        _ = c.sqlite3_bind_text(stmt, 3, relation_type.ptr, @intCast(relation_type.len), null);
+
+        if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.InsertFailed;
+        return c.sqlite3_last_insert_rowid(self.db);
+    }
+
+    // Existing query methods remain below (loadAllEntities, findBySlug, search)
     pub fn loadAllEntities(self: *Storage, allocator: std.mem.Allocator) ![]model.Entity {
         const sql = "SELECT id, slug, title, summary, entity_type, status, credibility_score, view_count, created_at FROM entities ORDER BY id;";
         var stmt: ?*c.sqlite3_stmt = null;
