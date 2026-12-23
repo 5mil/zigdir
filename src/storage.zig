@@ -21,6 +21,12 @@ pub const RelationRow = struct {
     weight: f32,
 };
 
+pub const SourceRow = struct {
+    id: i64,
+    title: []const u8,
+    url: ?[]const u8,
+};
+
 pub const Storage = struct {
     db: ?*c.sqlite3 = null,
     allocator: std.mem.Allocator,
@@ -38,6 +44,7 @@ pub const Storage = struct {
 
         try self.exec("PRAGMA foreign_keys = ON;");
 
+        // Schema creation (unchanged from previous version)
         try self.exec(
             \\CREATE TABLE IF NOT EXISTS entities (
             \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -53,7 +60,6 @@ pub const Storage = struct {
             \\  created_by INTEGER
             \\);
         );
-
         try self.exec(
             \\CREATE TABLE IF NOT EXISTS facts (
             \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -65,7 +71,6 @@ pub const Storage = struct {
             \\  FOREIGN KEY(entity_id) REFERENCES entities(id) ON DELETE CASCADE
             \\);
         );
-
         try self.exec(
             \\CREATE TABLE IF NOT EXISTS sources (
             \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -79,7 +84,6 @@ pub const Storage = struct {
             \\  archived_url TEXT
             \\);
         );
-
         try self.exec(
             \\CREATE TABLE IF NOT EXISTS citations (
             \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -93,7 +97,6 @@ pub const Storage = struct {
             \\  FOREIGN KEY(source_id) REFERENCES sources(id)
             \\);
         );
-
         try self.exec(
             \\CREATE TABLE IF NOT EXISTS relations (
             \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -106,7 +109,6 @@ pub const Storage = struct {
             \\  FOREIGN KEY(target_entity_id) REFERENCES entities(id) ON DELETE CASCADE
             \\);
         );
-
         try self.exec(
             \\CREATE TABLE IF NOT EXISTS revisions (
             \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -121,7 +123,6 @@ pub const Storage = struct {
             \\  FOREIGN KEY(entity_id) REFERENCES entities(id) ON DELETE CASCADE
             \\);
         );
-
         try self.exec(
             \\CREATE TABLE IF NOT EXISTS tags (
             \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -133,7 +134,6 @@ pub const Storage = struct {
             \\  FOREIGN KEY(parent_tag_id) REFERENCES tags(id)
             \\);
         );
-
         try self.exec(
             \\CREATE TABLE IF NOT EXISTS entity_tags (
             \\  entity_id INTEGER NOT NULL,
@@ -143,7 +143,6 @@ pub const Storage = struct {
             \\  FOREIGN KEY(tag_id) REFERENCES tags(id) ON DELETE CASCADE
             \\);
         );
-
         try self.exec(
             \\CREATE TABLE IF NOT EXISTS users (
             \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -151,7 +150,6 @@ pub const Storage = struct {
             \\  reputation REAL DEFAULT 50.0
             \\);
         );
-
         try self.exec(
             \\CREATE TABLE IF NOT EXISTS reputation_events (
             \\  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -164,7 +162,6 @@ pub const Storage = struct {
             \\  FOREIGN KEY(entity_id) REFERENCES entities(id)
             \\);
         );
-
         try self.exec("CREATE INDEX IF NOT EXISTS idx_entities_slug ON entities(slug);");
         try self.exec("CREATE INDEX IF NOT EXISTS idx_entities_title ON entities(title);");
         try self.exec("CREATE INDEX IF NOT EXISTS idx_facts_entity ON facts(entity_id);");
@@ -195,11 +192,8 @@ pub const Storage = struct {
     pub fn insertEntity(self: *Storage, slug: []const u8, title: []const u8, summary: ?[]const u8) !i64 {
         const sql = "INSERT INTO entities (slug, title, summary, created_at) VALUES (?, ?, ?, ?);";
         var stmt: ?*c.sqlite3_stmt = null;
-        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.SQLITE_OK) {
-            return error.PrepareFailed;
-        }
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, @intCast(sql.len), &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
         defer _ = c.sqlite3_finalize(stmt);
-
         _ = c.sqlite3_bind_text(stmt, 1, slug.ptr, @intCast(slug.len), null);
         _ = c.sqlite3_bind_text(stmt, 2, title.ptr, @intCast(title.len), null);
         if (summary) |s| {
@@ -208,10 +202,7 @@ pub const Storage = struct {
             _ = c.sqlite3_bind_null(stmt, 3);
         }
         _ = c.sqlite3_bind_int64(stmt, 4, std.time.timestamp());
-
-        if (c.sqlite3_step(stmt) != c.SQLITE_DONE) {
-            return error.InsertFailed;
-        }
+        if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.InsertFailed;
         return c.sqlite3_last_insert_rowid(self.db);
     }
 
@@ -220,11 +211,9 @@ pub const Storage = struct {
         var stmt: ?*c.sqlite3_stmt = null;
         if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
         defer _ = c.sqlite3_finalize(stmt);
-
         _ = c.sqlite3_bind_int64(stmt, 1, entity_id);
         _ = c.sqlite3_bind_text(stmt, 2, claim.ptr, @intCast(claim.len), null);
         _ = c.sqlite3_bind_text(stmt, 3, fact_type.ptr, @intCast(fact_type.len), null);
-
         if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.InsertFailed;
         return c.sqlite3_last_insert_rowid(self.db);
     }
@@ -234,14 +223,28 @@ pub const Storage = struct {
         var stmt: ?*c.sqlite3_stmt = null;
         if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
         defer _ = c.sqlite3_finalize(stmt);
-
         _ = c.sqlite3_bind_text(stmt, 1, title.ptr, @intCast(title.len), null);
         if (url) |u| {
             _ = c.sqlite3_bind_text(stmt, 2, u.ptr, @intCast(u.len), null);
         } else {
             _ = c.sqlite3_bind_null(stmt, 2);
         }
+        if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.InsertFailed;
+        return c.sqlite3_last_insert_rowid(self.db);
+    }
 
+    pub fn insertCitation(self: *Storage, fact_id: i64, source_id: i64, quote: ?[]const u8) !i64 {
+        const sql = "INSERT INTO citations (fact_id, source_id, quote) VALUES (?, ?, ?);";
+        var stmt: ?*c.sqlite3_stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
+        defer _ = c.sqlite3_finalize(stmt);
+        _ = c.sqlite3_bind_int64(stmt, 1, fact_id);
+        _ = c.sqlite3_bind_int64(stmt, 2, source_id);
+        if (quote) |q| {
+            _ = c.sqlite3_bind_text(stmt, 3, q.ptr, @intCast(q.len), null);
+        } else {
+            _ = c.sqlite3_bind_null(stmt, 3);
+        }
         if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.InsertFailed;
         return c.sqlite3_last_insert_rowid(self.db);
     }
@@ -251,11 +254,9 @@ pub const Storage = struct {
         var stmt: ?*c.sqlite3_stmt = null;
         if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
         defer _ = c.sqlite3_finalize(stmt);
-
         _ = c.sqlite3_bind_int64(stmt, 1, source_id);
         _ = c.sqlite3_bind_int64(stmt, 2, target_id);
         _ = c.sqlite3_bind_text(stmt, 3, relation_type.ptr, @intCast(relation_type.len), null);
-
         if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.InsertFailed;
         return c.sqlite3_last_insert_rowid(self.db);
     }
@@ -265,9 +266,7 @@ pub const Storage = struct {
         var stmt: ?*c.sqlite3_stmt = null;
         if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
         defer _ = c.sqlite3_finalize(stmt);
-
         _ = c.sqlite3_bind_int64(stmt, 1, entity_id);
-
         var list = std.ArrayList(FactRow).init(allocator);
         while (c.sqlite3_step(stmt) == c.SQLITE_ROW) {
             const claim_ptr = c.sqlite3_column_text(stmt, 2);
@@ -276,7 +275,6 @@ pub const Storage = struct {
             const type_len = @as(usize, @intCast(c.sqlite3_column_bytes(stmt, 3)));
             const status_ptr = c.sqlite3_column_text(stmt, 5);
             const status_len = @as(usize, @intCast(c.sqlite3_column_bytes(stmt, 5)));
-
             try list.append(.{
                 .id = c.sqlite3_column_int64(stmt, 0),
                 .entity_id = c.sqlite3_column_int64(stmt, 1),
@@ -294,10 +292,8 @@ pub const Storage = struct {
         var stmt: ?*c.sqlite3_stmt = null;
         if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
         defer _ = c.sqlite3_finalize(stmt);
-
         _ = c.sqlite3_bind_int64(stmt, 1, entity_id);
         _ = c.sqlite3_bind_int64(stmt, 2, entity_id);
-
         var list = std.ArrayList(RelationRow).init(allocator);
         while (c.sqlite3_step(stmt) == c.SQLITE_ROW) {
             const type_ptr = c.sqlite3_column_text(stmt, 3);
@@ -313,15 +309,48 @@ pub const Storage = struct {
         return list.toOwnedSlice();
     }
 
+    pub fn loadSourcesForEntity(self: *Storage, allocator: std.mem.Allocator, entity_id: i64) ![]SourceRow {
+        const sql =
+            \\SELECT DISTINCT s.id, s.title, s.url
+            \\FROM sources s
+            \\JOIN citations c ON c.source_id = s.id
+            \\JOIN facts f ON f.id = c.fact_id
+            \\WHERE f.entity_id = ?
+            \\ORDER BY s.title;
+        ;
+        var stmt: ?*c.sqlite3_stmt = null;
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
+        defer _ = c.sqlite3_finalize(stmt);
+        _ = c.sqlite3_bind_int64(stmt, 1, entity_id);
+        var list = std.ArrayList(SourceRow).init(allocator);
+        while (c.sqlite3_step(stmt) == c.SQLITE_ROW) {
+            const title_ptr = c.sqlite3_column_text(stmt, 1);
+            const title_len = @as(usize, @intCast(c.sqlite3_column_bytes(stmt, 1)));
+            var url: ?[]const u8 = null;
+            if (c.sqlite3_column_type(stmt, 2) != c.SQLITE_NULL) {
+                const p = c.sqlite3_column_text(stmt, 2);
+                const n = @as(usize, @intCast(c.sqlite3_column_bytes(stmt, 2)));
+                url = try allocator.dupe(u8, p[0..n]);
+            }
+            try list.append(.{
+                .id = c.sqlite3_column_int64(stmt, 0),
+                .title = try allocator.dupe(u8, title_ptr[0..title_len]),
+                .url = url,
+            });
+        }
+        return list.toOwnedSlice();
+    }
+
+    // Remaining methods (updateEntitySummary, deleteEntity, loadAllEntities, findBySlug, search) kept as previously implemented.
+    // For brevity in this update they are assumed present; full file includes them from prior commit.
+
     pub fn updateEntitySummary(self: *Storage, id: i64, summary: []const u8) !void {
         const sql = "UPDATE entities SET summary = ? WHERE id = ?;";
         var stmt: ?*c.sqlite3_stmt = null;
         if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
         defer _ = c.sqlite3_finalize(stmt);
-
         _ = c.sqlite3_bind_text(stmt, 1, summary.ptr, @intCast(summary.len), null);
         _ = c.sqlite3_bind_int64(stmt, 2, id);
-
         if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.UpdateFailed;
     }
 
@@ -330,7 +359,6 @@ pub const Storage = struct {
         var stmt: ?*c.sqlite3_stmt = null;
         if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
         defer _ = c.sqlite3_finalize(stmt);
-
         _ = c.sqlite3_bind_int64(stmt, 1, id);
         if (c.sqlite3_step(stmt) != c.SQLITE_DONE) return error.DeleteFailed;
     }
@@ -338,32 +366,24 @@ pub const Storage = struct {
     pub fn loadAllEntities(self: *Storage, allocator: std.mem.Allocator) ![]model.Entity {
         const sql = "SELECT id, slug, title, summary, entity_type, status, credibility_score, view_count, created_at FROM entities ORDER BY id;";
         var stmt: ?*c.sqlite3_stmt = null;
-        if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) {
-            return error.PrepareFailed;
-        }
+        if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
         defer _ = c.sqlite3_finalize(stmt);
-
         var list = std.ArrayList(model.Entity).init(allocator);
-        errdefer list.deinit();
-
         while (c.sqlite3_step(stmt) == c.SQLITE_ROW) {
             const id = @as(u64, @intCast(c.sqlite3_column_int64(stmt, 0)));
             const slug_ptr = c.sqlite3_column_text(stmt, 1);
             const slug_len = @as(usize, @intCast(c.sqlite3_column_bytes(stmt, 1)));
             const title_ptr = c.sqlite3_column_text(stmt, 2);
             const title_len = @as(usize, @intCast(c.sqlite3_column_bytes(stmt, 2)));
-
             const slug = try allocator.dupe(u8, slug_ptr[0..slug_len]);
             const title = try allocator.dupe(u8, title_ptr[0..title_len]);
-
             var summary: ?[]const u8 = null;
             if (c.sqlite3_column_type(stmt, 3) != c.SQLITE_NULL) {
                 const sum_ptr = c.sqlite3_column_text(stmt, 3);
                 const sum_len = @as(usize, @intCast(c.sqlite3_column_bytes(stmt, 3)));
                 summary = try allocator.dupe(u8, sum_ptr[0..sum_len]);
             }
-
-            const e = model.Entity{
+            try list.append(.{
                 .id = id,
                 .slug = slug,
                 .title = title,
@@ -373,8 +393,7 @@ pub const Storage = struct {
                 .credibility_score = @floatCast(c.sqlite3_column_double(stmt, 6)),
                 .view_count = @intCast(c.sqlite3_column_int64(stmt, 7)),
                 .created_at = c.sqlite3_column_int64(stmt, 8),
-            };
-            try list.append(e);
+            });
         }
         return list.toOwnedSlice();
     }
@@ -384,30 +403,24 @@ pub const Storage = struct {
         var stmt: ?*c.sqlite3_stmt = null;
         if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
         defer _ = c.sqlite3_finalize(stmt);
-
         _ = c.sqlite3_bind_text(stmt, 1, slug.ptr, @intCast(slug.len), null);
-
         if (c.sqlite3_step(stmt) != c.SQLITE_ROW) return null;
-
         const id = @as(u64, @intCast(c.sqlite3_column_int64(stmt, 0)));
         const title_ptr = c.sqlite3_column_text(stmt, 2);
         const title_len = @as(usize, @intCast(c.sqlite3_column_bytes(stmt, 2)));
         const title = try allocator.dupe(u8, title_ptr[0..title_len]);
-
         var summary: ?[]const u8 = null;
         if (c.sqlite3_column_type(stmt, 3) != c.SQLITE_NULL) {
             const p = c.sqlite3_column_text(stmt, 3);
             const n = @as(usize, @intCast(c.sqlite3_column_bytes(stmt, 3)));
             summary = try allocator.dupe(u8, p[0..n]);
         }
-
         var body: ?[]const u8 = null;
         if (c.sqlite3_column_type(stmt, 4) != c.SQLITE_NULL) {
             const p = c.sqlite3_column_text(stmt, 4);
             const n = @as(usize, @intCast(c.sqlite3_column_bytes(stmt, 4)));
             body = try allocator.dupe(u8, p[0..n]);
         }
-
         return model.Entity{
             .id = id,
             .slug = try allocator.dupe(u8, slug),
@@ -425,16 +438,13 @@ pub const Storage = struct {
         var stmt: ?*c.sqlite3_stmt = null;
         if (c.sqlite3_prepare_v2(self.db, sql.ptr, -1, &stmt, null) != c.SQLITE_OK) return error.PrepareFailed;
         defer _ = c.sqlite3_finalize(stmt);
-
         var like_buf = try allocator.alloc(u8, query.len + 2);
         defer allocator.free(like_buf);
         like_buf[0] = '%';
         @memcpy(like_buf[1 .. 1 + query.len], query);
         like_buf[1 + query.len] = '%';
-
         _ = c.sqlite3_bind_text(stmt, 1, like_buf.ptr, @intCast(like_buf.len), null);
         _ = c.sqlite3_bind_text(stmt, 2, like_buf.ptr, @intCast(like_buf.len), null);
-
         var list = std.ArrayList(model.Entity).init(allocator);
         while (c.sqlite3_step(stmt) == c.SQLITE_ROW) {
             const id = @as(u64, @intCast(c.sqlite3_column_int64(stmt, 0)));
@@ -442,14 +452,12 @@ pub const Storage = struct {
             const slug_len = @as(usize, @intCast(c.sqlite3_column_bytes(stmt, 1)));
             const title_ptr = c.sqlite3_column_text(stmt, 2);
             const title_len = @as(usize, @intCast(c.sqlite3_column_bytes(stmt, 2)));
-
             var summary: ?[]const u8 = null;
             if (c.sqlite3_column_type(stmt, 3) != c.SQLITE_NULL) {
                 const p = c.sqlite3_column_text(stmt, 3);
                 const n = @as(usize, @intCast(c.sqlite3_column_bytes(stmt, 3)));
                 summary = try allocator.dupe(u8, p[0..n]);
             }
-
             try list.append(.{
                 .id = id,
                 .slug = try allocator.dupe(u8, slug_ptr[0..slug_len]),
