@@ -1,6 +1,6 @@
 # zigdir Roadmap
 
-Current state (v0.3): Full schema + basic CRUD for entities/facts/relations, HTTP API now includes `/entity/<slug>/facts` and `/entity/<slug>/relations`. Seed populates sample data.
+Current state (v0.4): Full schema, HTML UI at `/` with entity list/detail and create form, JSON API under `/api/`, POST for new entities, seed with sample facts/relations.
 
 Goal: Self-sufficient entity-centric knowledge graph with persistence, governance, search, provenance, and a usable interface.
 
@@ -13,8 +13,9 @@ Goal: Self-sufficient entity-centric knowledge graph with persistence, governanc
 
 ## Phase 2 — API completeness
 - [x] Basic expanded HTTP server:
-  - GET /entities, /entity/<slug>, /entity/<slug>/facts, /entity/<slug>/relations, /search
-- [ ] POST /entities, PUT /entities/:slug, DELETE /entities/:slug
+  - GET /api/entities, /api/entity/<slug>, /api/entity/<slug>/facts, /api/entity/<slug>/relations, /api/search
+  - POST /api/entities (form)
+- [ ] PUT /entities/:slug, DELETE /entities/:slug
 - [ ] Fact / Source / Citation / Relation write endpoints
 - [ ] Add JSON request parsing for writes.
 - [ ] Implement pagination, sorting, and basic filtering on list endpoints.
@@ -40,12 +41,12 @@ Goal: Self-sufficient entity-centric knowledge graph with persistence, governanc
 - [ ] Optional: simple contributor leaderboard.
 
 ## Phase 6 — UI
-- [ ] Static or server-rendered HTML frontend:
-  - Entity list / search page
-  - Entity detail page with facts, sources, relations, revision history
-  - Create / edit forms
-  - Breadcrumb / index navigation
-- [ ] Apply basic Gestalt / low-cognitive-load principles.
+- [x] Basic static/server-rendered HTML frontend:
+  - Entity list / search page (list + create form)
+  - Entity detail page with facts and relations
+- [ ] Create / edit forms for facts and relations
+- [ ] Breadcrumb / index navigation
+- [ ] Apply basic Gestalt / low-cognitive-load principles (improved styling).
 - [ ] Optional: small HTMX or vanilla JS layer for live search and inline edits.
 
 ## Phase 7 — Mining & external event hooks
@@ -64,5 +65,5 @@ Goal: Self-sufficient entity-centric knowledge graph with persistence, governanc
 ## Suggested order
 1. Finish Phase 1–2 (usable persistent API with writes).
 2. Phase 3 + 4 (search + governance).
-3. Phase 6 (UI) can start once the read API is stable.
+3. Improve Phase 6 UI.
 4. Phase 5, 7, 8 are additive.
