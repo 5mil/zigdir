@@ -92,7 +92,7 @@ fn serve(store: *storage.Storage, port: u16, allocator: std.mem.Allocator) !void
     defer server.deinit();
 
     std.debug.print("zigdir serving on http://127.0.0.1:{d} (DB: zigdir.db)\n", .{port});
-    std.debug.print("HTML UI: /\nJSON API: /api/entities, /api/entity/<slug>, /api/entity/<slug>/facts, /api/entity/<slug>/relations, /api/search?q=\nPOST /api/entities (form or JSON)\n");
+    std.debug.print("HTML UI: / (list + search + create)\nEntity pages: /entity/<slug> (with fact/relation forms)\nJSON API under /api/\n");
 
     while (true) {
         const conn = try server.accept();
@@ -113,7 +113,10 @@ fn serve(store: *storage.Storage, port: u16, allocator: std.mem.Allocator) !void
 
         if (std.mem.eql(u8, method, "GET")) {
             if (std.mem.eql(u8, path, "/") or std.mem.eql(u8, path, "/ui")) {
-                try renderHtmlList(store, allocator, &response);
+                try renderHtmlList(store, allocator, null, &response);
+            } else if (std.mem.startsWith(u8, path, "/search?q=")) {
+                const q = path["/search?q=".len..];
+                try renderHtmlList(store, allocator, q, &response);
             } else if (std.mem.startsWith(u8, path, "/entity/") and !std.mem.startsWith(u8, path, "/api/")) {
                 const slug = path["/entity/".len..];
                 try renderHtmlEntity(store, allocator, slug, &response);
@@ -136,8 +139,20 @@ fn serve(store: *storage.Storage, port: u16, allocator: std.mem.Allocator) !void
             } else {
                 try response.appendSlice("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
             }
-        } else if (std.mem.eql(u8, method, "POST") and (std.mem.eql(u8, path, "/api/entities") or std.mem.eql(u8, path, "/entities"))) {
-            try handlePostEntity(store, allocator, request, &response);
+        } else if (std.mem.eql(u8, method, "POST")) {
+            if (std.mem.eql(u8, path, "/api/entities") or std.mem.eql(u8, path, "/entities")) {
+                try handlePostEntity(store, allocator, request, &response);
+            } else if (std.mem.startsWith(u8, path, "/api/entity/") and std.mem.endsWith(u8, path, "/facts")) {
+                const slug_end = path.len - "/facts".len;
+                const slug = path["/api/entity/".len..slug_end];
+                try handlePostFact(store, allocator, slug, request, &response);
+            } else if (std.mem.startsWith(u8, path, "/api/entity/") and std.mem.endsWith(u8, path, "/relations")) {
+                const slug_end = path.len - "/relations".len;
+                const slug = path["/api/entity/".len..slug_end];
+                try handlePostRelation(store, allocator, slug, request, &response);
+            } else {
+                try response.appendSlice("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+            }
         } else {
             try response.appendSlice("HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n");
         }
@@ -146,8 +161,8 @@ fn serve(store: *storage.Storage, port: u16, allocator: std.mem.Allocator) !void
     }
 }
 
-fn renderHtmlList(store: *storage.Storage, allocator: std.mem.Allocator, response: *std.ArrayList(u8)) !void {
-    const entities = try store.loadAllEntities(allocator);
+fn renderHtmlList(store: *storage.Storage, allocator: std.mem.Allocator, query: ?[]const u8, response: *std.ArrayList(u8)) !void {
+    const entities = if (query) |q| try store.search(allocator, q) else try store.loadAllEntities(allocator);
     defer {
         for (entities) |e| {
             allocator.free(e.slug);
@@ -162,9 +177,13 @@ fn renderHtmlList(store: *storage.Storage, allocator: std.mem.Allocator, respons
         \\<!DOCTYPE html><html><head><title>zigdir</title>
         \\<style>body{font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;padding:0 20px;line-height:1.5}
         \\h1{margin-bottom:0.2em} a{color:#06c} .card{border:1px solid #ddd;padding:12px;margin:8px 0;border-radius:6px}
-        \\form{margin:20px 0;padding:16px;background:#f8f8f8;border-radius:6px} input,textarea{width:100%;padding:8px;margin:4px 0;box-sizing:border-box}
+        \\form{margin:12px 0;padding:12px;background:#f8f8f8;border-radius:6px} input,textarea{width:100%;padding:8px;margin:4px 0;box-sizing:border-box}
         \\button{padding:8px 16px;background:#06c;color:white;border:none;border-radius:4px;cursor:pointer}</style></head><body>
         \\<h1>zigdir</h1><p>Entity-centric knowledge directory</p>
+        \\<form method="GET" action="/search">
+        \\  <input name="q" placeholder="Search entities..." value="">
+        \\  <button type="submit">Search</button>
+        \\</form>
         \\<form method="POST" action="/api/entities">
         \\  <h3>Create entity</h3>
         \\  <input name="slug" placeholder="slug" required>
@@ -175,10 +194,18 @@ fn renderHtmlList(store: *storage.Storage, allocator: std.mem.Allocator, respons
         \\<h2>Entities</h2>
     );
 
+    if (query) |q| {
+        try std.fmt.format(response.writer(), "<p>Search results for <em>{s}</em></p>", .{q});
+    }
+
     for (entities) |e| {
         try std.fmt.format(response.writer(),
             \\  <div class="card"><a href="/entity/{s}"><strong>{s}</strong></a><br>{s}</div>
         , .{ e.slug, e.title, e.summary orelse "" });
+    }
+
+    if (entities.len == 0) {
+        try response.appendSlice("<p>No entities found.</p>");
     }
 
     try response.appendSlice("</body></html>");
@@ -211,7 +238,9 @@ fn renderHtmlEntity(store: *storage.Storage, allocator: std.mem.Allocator, slug:
         try std.fmt.format(response.writer(),
             \\<!DOCTYPE html><html><head><title>{s}</title>
             \\<style>body{{font-family:system-ui,sans-serif;max-width:800px;margin:40px auto;padding:0 20px;line-height:1.5}}
-            \\a{{color:#06c}} .card{{border:1px solid #ddd;padding:12px;margin:8px 0;border-radius:6px}}</style></head><body>
+            \\a{{color:#06c}} .card{{border:1px solid #ddd;padding:12px;margin:8px 0;border-radius:6px}}
+            \\form{{margin:12px 0;padding:12px;background:#f8f8f8;border-radius:6px}} input,textarea{{width:100%;padding:8px;margin:4px 0;box-sizing:border-box}}
+            \\button{{padding:8px 16px;background:#06c;color:white;border:none;border-radius:4px;cursor:pointer}}</style></head><body>
             \\<p><a href="/">← back</a></p>
             \\<h1>{s}</h1><p>{s}</p>
             \\<h2>Facts</h2>
@@ -221,10 +250,28 @@ fn renderHtmlEntity(store: *storage.Storage, allocator: std.mem.Allocator, slug:
             try std.fmt.format(response.writer(), "<div class=\"card\">{s} <small>({s})</small></div>", .{ f.claim, f.fact_type });
         }
 
+        try std.fmt.format(response.writer(),
+            \\<form method="POST" action="/api/entity/{s}/facts">
+            \\  <h3>Add fact</h3>
+            \\  <input name="claim" placeholder="claim" required>
+            \\  <input name="fact_type" placeholder="fact_type" value="statement">
+            \\  <button type="submit">Add fact</button>
+            \\</form>
+        , .{slug});
+
         try response.appendSlice("<h2>Relations</h2>");
         for (rels) |r| {
             try std.fmt.format(response.writer(), "<div class=\"card\">{s}: {d} → {d}</div>", .{ r.relation_type, r.source_entity_id, r.target_entity_id });
         }
+
+        try std.fmt.format(response.writer(),
+            \\<form method="POST" action="/api/entity/{s}/relations">
+            \\  <h3>Add relation</h3>
+            \\  <input name="target_slug" placeholder="target slug" required>
+            \\  <input name="relation_type" placeholder="relation type" required>
+            \\  <button type="submit">Add relation</button>
+            \\</form>
+        , .{slug});
 
         try response.appendSlice("</body></html>");
     } else {
@@ -233,7 +280,6 @@ fn renderHtmlEntity(store: *storage.Storage, allocator: std.mem.Allocator, slug:
 }
 
 fn handlePostEntity(store: *storage.Storage, allocator: std.mem.Allocator, request: []const u8, response: *std.ArrayList(u8)) !void {
-    // Simple form body parser (application/x-www-form-urlencoded)
     const body_start = std.mem.indexOf(u8, request, "\r\n\r\n") orelse return;
     const body = request[body_start + 4 ..];
 
@@ -246,7 +292,6 @@ fn handlePostEntity(store: *storage.Storage, allocator: std.mem.Allocator, reque
         var kv = std.mem.splitSequence(u8, pair, "=");
         const key = kv.next() orelse continue;
         const val = kv.next() orelse "";
-        // Basic URL decode (%20 -> space, + -> space)
         const decoded = try urlDecode(allocator, val);
         defer allocator.free(decoded);
         if (std.mem.eql(u8, key, "slug")) slug = try allocator.dupe(u8, decoded);
@@ -259,6 +304,88 @@ fn handlePostEntity(store: *storage.Storage, allocator: std.mem.Allocator, reque
             _ = try store.insertEntity(s, t, summary);
             try response.appendSlice("HTTP/1.1 303 See Other\r\nLocation: /\r\nContent-Length: 0\r\n\r\n");
             return;
+        }
+    }
+    try response.appendSlice("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+}
+
+fn handlePostFact(store: *storage.Storage, allocator: std.mem.Allocator, slug: []const u8, request: []const u8, response: *std.ArrayList(u8)) !void {
+    const body_start = std.mem.indexOf(u8, request, "\r\n\r\n") orelse return;
+    const body = request[body_start + 4 ..];
+
+    var claim: ?[]const u8 = null;
+    var fact_type: []const u8 = "statement";
+
+    var pairs = std.mem.splitSequence(u8, body, "&");
+    while (pairs.next()) |pair| {
+        var kv = std.mem.splitSequence(u8, pair, "=");
+        const key = kv.next() orelse continue;
+        const val = kv.next() orelse "";
+        const decoded = try urlDecode(allocator, val);
+        defer allocator.free(decoded);
+        if (std.mem.eql(u8, key, "claim")) claim = try allocator.dupe(u8, decoded);
+        if (std.mem.eql(u8, key, "fact_type") and decoded.len > 0) fact_type = try allocator.dupe(u8, decoded);
+    }
+
+    if (claim) |c| {
+        if (try store.findBySlug(allocator, slug)) |e| {
+            defer {
+                allocator.free(e.slug);
+                allocator.free(e.title);
+                if (e.summary) |s| allocator.free(s);
+                if (e.body) |b| allocator.free(b);
+            }
+            _ = try store.insertFact(@intCast(e.id), c, fact_type);
+            const loc = try std.fmt.allocPrint(allocator, "HTTP/1.1 303 See Other\r\nLocation: /entity/{s}\r\nContent-Length: 0\r\n\r\n", .{slug});
+            defer allocator.free(loc);
+            try response.appendSlice(loc);
+            return;
+        }
+    }
+    try response.appendSlice("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
+}
+
+fn handlePostRelation(store: *storage.Storage, allocator: std.mem.Allocator, slug: []const u8, request: []const u8, response: *std.ArrayList(u8)) !void {
+    const body_start = std.mem.indexOf(u8, request, "\r\n\r\n") orelse return;
+    const body = request[body_start + 4 ..];
+
+    var target_slug: ?[]const u8 = null;
+    var relation_type: ?[]const u8 = null;
+
+    var pairs = std.mem.splitSequence(u8, body, "&");
+    while (pairs.next()) |pair| {
+        var kv = std.mem.splitSequence(u8, pair, "=");
+        const key = kv.next() orelse continue;
+        const val = kv.next() orelse "";
+        const decoded = try urlDecode(allocator, val);
+        defer allocator.free(decoded);
+        if (std.mem.eql(u8, key, "target_slug")) target_slug = try allocator.dupe(u8, decoded);
+        if (std.mem.eql(u8, key, "relation_type")) relation_type = try allocator.dupe(u8, decoded);
+    }
+
+    if (target_slug) |ts| {
+        if (relation_type) |rt| {
+            if (try store.findBySlug(allocator, slug)) |src| {
+                defer {
+                    allocator.free(src.slug);
+                    allocator.free(src.title);
+                    if (src.summary) |s| allocator.free(s);
+                    if (src.body) |b| allocator.free(b);
+                }
+                if (try store.findBySlug(allocator, ts)) |tgt| {
+                    defer {
+                        allocator.free(tgt.slug);
+                        allocator.free(tgt.title);
+                        if (tgt.summary) |s| allocator.free(s);
+                        if (tgt.body) |b| allocator.free(b);
+                    }
+                    _ = try store.insertRelation(@intCast(src.id), @intCast(tgt.id), rt);
+                    const loc = try std.fmt.allocPrint(allocator, "HTTP/1.1 303 See Other\r\nLocation: /entity/{s}\r\nContent-Length: 0\r\n\r\n", .{slug});
+                    defer allocator.free(loc);
+                    try response.appendSlice(loc);
+                    return;
+                }
+            }
         }
     }
     try response.appendSlice("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n");
