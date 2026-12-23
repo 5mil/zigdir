@@ -5,8 +5,8 @@ Current state (v0.2): Entity model + SQLite tables for entities/facts, basic HTT
 Goal: Self-sufficient entity-centric knowledge graph with persistence, governance, search, provenance, and a usable interface.
 
 ## Phase 1 — Complete core data model & storage
-- [ ] Extend schema for remaining tables: `sources`, `citations`, `relations`, `revisions`, `tags`, `entity_tags`, `users` (minimal), `reputation_events`.
-- [ ] Implement full CRUD in `storage.zig` for Facts, Sources, Citations, Relations.
+- [x] Extend schema for remaining tables: `sources`, `citations`, `relations`, `revisions`, `tags`, `entity_tags`, `users` (minimal), `reputation_events`.
+- [ ] Implement full CRUD in `storage.zig` for Facts, Sources, Citations, Relations. (insert methods added; read/update/delete pending)
 - [ ] Add migration system (version table + ordered SQL migrations).
 - [ ] Switch from “load all into memory” to query-on-demand for large datasets; keep lightweight cache if needed.
 - [ ] Add transactions, prepared statements, and proper error handling around SQLite.
