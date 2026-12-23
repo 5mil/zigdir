@@ -1,18 +1,18 @@
 const std = @import("std");
 const model = @import("model.zig");
+const storage = @import("storage.zig");
 
 const usage =
-    \\zigdir — Zig knowledge directory (entity-centric knowledge graph)
+    \\zigdir — Zig knowledge directory with SQLite persistence
     \\
     \\Usage:
-    \\  zigdir serve [port]     Start HTTP API server (default 8080)
-    \\  zigdir seed             Seed sample entities
-    \\  zigdir list             List all entities
-    \\  zigdir search <query>   Search entities by title
+    \\  zigdir serve [port] [dbpath]   Start HTTP API server (default 8080, zigdir.db)
+    \\  zigdir seed [dbpath]           Seed sample entities into the database
+    \\  zigdir list [dbpath]           List all entities
+    \\  zigdir search <query> [dbpath] Search entities by title/summary
     \\
-    \\This is a ground-up rewrite in Zig of the original NocoBase-based dir platform.
-    \\Core concepts preserved: Entities, Facts, Sources, Relations, Governance.
-    \\Storage is currently in-memory with optional JSON persistence (extendable).
+    \\Requires libsqlite3 (install via system package manager).
+    \\Data is stored in zigdir.db by default.
     \\
 ;
 
@@ -30,45 +30,60 @@ pub fn main() !void {
     }
 
     const cmd = args[1];
+    const db_path = if (args.len > 2 and !std.mem.startsWith(u8, args[2], "-") and !std.ascii.isDigit(args[2][0])) args[2] else "zigdir.db";
 
-    var kb = model.KnowledgeBase.init(allocator);
-    defer kb.deinit();
-
-    // Seed some example data always for demo
-    _ = try kb.addEntity("wikipedia", "Wikipedia", "Free encyclopedia collaboratively edited");
-    _ = try kb.addEntity("zig", "Zig Programming Language", "A general-purpose programming language designed for robustness, optimality, and clarity");
-    _ = try kb.addEntity("knowledge-graph", "Knowledge Graph", "A knowledge base that uses a graph-structured data model");
+    var store = try storage.Storage.init(allocator, db_path);
+    defer store.deinit();
 
     if (std.mem.eql(u8, cmd, "serve")) {
-        const port: u16 = if (args.len > 2) try std.fmt.parseInt(u16, args[2], 10) else 8080;
-        try serve(&kb, port, allocator);
+        const port: u16 = if (args.len > 2 and std.ascii.isDigit(args[2][0])) try std.fmt.parseInt(u16, args[2], 10) else 8080;
+        try serve(&store, port, allocator);
     } else if (std.mem.eql(u8, cmd, "list")) {
-        for (kb.entities.items) |e| {
-            std.debug.print("{d}: {s} ({s}) - {s}\n", .{ e.id, e.slug, @tagName(e.entity_type), e.title });
+        const entities = try store.loadAllEntities(allocator);
+        defer {
+            for (entities) |e| {
+                allocator.free(e.slug);
+                allocator.free(e.title);
+                if (e.summary) |s| allocator.free(s);
+            }
+            allocator.free(entities);
+        }
+        for (entities) |e| {
+            std.debug.print("{d}: {s} - {s}\n", .{ e.id, e.slug, e.title });
         }
     } else if (std.mem.eql(u8, cmd, "search")) {
         if (args.len < 3) {
-            std.debug.print("Usage: zigdir search <query>\n", .{});
+            std.debug.print("Usage: zigdir search <query> [dbpath]\n", .{});
             return;
         }
-        const results = try kb.search(args[2], allocator);
-        defer allocator.free(results);
+        const results = try store.search(allocator, args[2]);
+        defer {
+            for (results) |e| {
+                allocator.free(e.slug);
+                allocator.free(e.title);
+                if (e.summary) |s| allocator.free(s);
+            }
+            allocator.free(results);
+        }
         for (results) |e| {
             std.debug.print("{s}: {s}\n", .{ e.slug, e.title });
         }
     } else if (std.mem.eql(u8, cmd, "seed")) {
-        std.debug.print("Seeded {d} entities.\n", .{kb.entities.items.len});
+        _ = try store.insertEntity("wikipedia", "Wikipedia", "Free encyclopedia collaboratively edited");
+        _ = try store.insertEntity("zig", "Zig Programming Language", "A general-purpose programming language designed for robustness, optimality, and clarity");
+        _ = try store.insertEntity("knowledge-graph", "Knowledge Graph", "A knowledge base that uses a graph-structured data model");
+        std.debug.print("Seeded sample entities into {s}\n", .{db_path});
     } else {
         std.debug.print("Unknown command: {s}\n{s}", .{ cmd, usage });
     }
 }
 
-fn serve(kb: *model.KnowledgeBase, port: u16, allocator: std.mem.Allocator) !void {
+fn serve(store: *storage.Storage, port: u16, allocator: std.mem.Allocator) !void {
     const address = try std.net.Address.parseIp("127.0.0.1", port);
     var server = try address.listen(.{ .reuse_address = true });
     defer server.deinit();
 
-    std.debug.print("zigdir serving on http://127.0.0.1:{d}\n", .{port});
+    std.debug.print("zigdir serving on http://127.0.0.1:{d} (DB: zigdir.db)\n", .{port});
     std.debug.print("Endpoints:\n  GET /entities\n  GET /entity/<slug>\n  GET /search?q=<query>\n");
 
     while (true) {
@@ -79,7 +94,6 @@ fn serve(kb: *model.KnowledgeBase, port: u16, allocator: std.mem.Allocator) !voi
         const n = try conn.stream.read(&buf);
         const request = buf[0..n];
 
-        // Very simple request parsing
         var lines = std.mem.splitSequence(u8, request, "\r\n");
         const first = lines.next() orelse continue;
         var parts = std.mem.splitSequence(u8, first, " ");
@@ -95,17 +109,32 @@ fn serve(kb: *model.KnowledgeBase, port: u16, allocator: std.mem.Allocator) !voi
         defer response.deinit();
 
         if (std.mem.eql(u8, path, "/") or std.mem.eql(u8, path, "/entities")) {
+            const entities = try store.loadAllEntities(allocator);
+            defer {
+                for (entities) |e| {
+                    allocator.free(e.slug);
+                    allocator.free(e.title);
+                    if (e.summary) |s| allocator.free(s);
+                }
+                allocator.free(entities);
+            }
             try response.appendSlice("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n[");
-            for (kb.entities.items, 0..) |e, i| {
+            for (entities, 0..) |e, i| {
                 if (i > 0) try response.appendSlice(",");
-                try std.fmt.format(response.writer(), 
+                try std.fmt.format(response.writer(),
                     \\{{"id":{d},"slug":"{s}","title":"{s}","summary":"{s}"}} 
                 , .{ e.id, e.slug, e.title, e.summary orelse "" });
             }
             try response.appendSlice("]");
         } else if (std.mem.startsWith(u8, path, "/entity/")) {
             const slug = path["/entity/".len..];
-            if (kb.findBySlug(slug)) |e| {
+            if (try store.findBySlug(allocator, slug)) |e| {
+                defer {
+                    allocator.free(e.slug);
+                    allocator.free(e.title);
+                    if (e.summary) |s| allocator.free(s);
+                    if (e.body) |b| allocator.free(b);
+                }
                 try std.fmt.format(response.writer(),
                     \\HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{{"id":{d},"slug":"{s}","title":"{s}","summary":"{s}","body":"{s}"}} 
                 , .{ e.id, e.slug, e.title, e.summary orelse "", e.body orelse "" });
@@ -114,12 +143,19 @@ fn serve(kb: *model.KnowledgeBase, port: u16, allocator: std.mem.Allocator) !voi
             }
         } else if (std.mem.startsWith(u8, path, "/search?q=")) {
             const q = path["/search?q=".len..];
-            const results = try kb.search(q, allocator);
-            defer allocator.free(results);
+            const results = try store.search(allocator, q);
+            defer {
+                for (results) |e| {
+                    allocator.free(e.slug);
+                    allocator.free(e.title);
+                    if (e.summary) |s| allocator.free(s);
+                }
+                allocator.free(results);
+            }
             try response.appendSlice("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n[");
             for (results, 0..) |e, i| {
                 if (i > 0) try response.appendSlice(",");
-                try std.fmt.format(response.writer(), 
+                try std.fmt.format(response.writer(),
                     \\{{"slug":"{s}","title":"{s}"}} 
                 , .{ e.slug, e.title });
             }

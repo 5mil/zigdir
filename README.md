@@ -21,29 +21,34 @@ The original `dir` is a NocoBase (Node.js) + PostgreSQL plugin-based platform wi
 - No Node.js / NocoBase runtime dependency
 - Easy self-hosting
 
-## Current Status (v0.1)
+## Current Status (v0.2)
 
-- In-memory KnowledgeBase with Entities
+- **SQLite persistence** (`src/storage.zig`) — entities and facts stored in `zigdir.db`
+- In-memory model types retained for API responses
 - Simple HTTP server (`std.net`) with JSON API:
   - `GET /entities`
   - `GET /entity/<slug>`
   - `GET /search?q=<query>`
-- CLI: `serve`, `list`, `search`
-- Sample seed data
+- CLI: `serve`, `list`, `search`, `seed`
+- Schema auto-created on first run
 
 ## Build & Run
 
-Requires Zig 0.13+.
+Requires Zig 0.13+ and system `libsqlite3` (e.g. `apt install libsqlite3-dev` or `brew install sqlite`).
 
 ```sh
+zig build run -- seed
 zig build run -- serve 8080
 # then curl http://127.0.0.1:8080/entities
+curl http://127.0.0.1:8080/search?q=zig
 ```
+
+Database file: `zigdir.db` (override by passing path as last argument where supported).
 
 ## Roadmap for full parity
 
-- [ ] Persistent storage (SQLite via zig-sqlite or Postgres)
-- [ ] Facts, Sources, Citations, Relations
+- [x] Persistent storage (SQLite)
+- [ ] Facts, Sources, Citations, Relations fully wired
 - [ ] Revisions + governance modes
 - [ ] Reputation formula
 - [ ] Static or server-rendered UI
@@ -56,4 +61,4 @@ See https://github.com/5mil/dir for the NocoBase version, design docs, and full 
 
 ---
 
-*Built as a complete ground-up rewrite in Zig. Core concepts preserved, runtime replaced.*
+*Built as a complete ground-up rewrite in Zig. Core concepts preserved, runtime replaced. SQLite persistence added.*

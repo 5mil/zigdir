@@ -11,6 +11,10 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
 
+    // Link system SQLite3 + libc
+    exe.linkLibC();
+    exe.linkSystemLibrary("sqlite3");
+
     b.installArtifact(exe);
 
     const run_cmd = b.addRunArtifact(exe);
